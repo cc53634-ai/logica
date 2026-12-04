@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Duelo lógico 2 jugadores</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap">
+<style>
+:root{--bg:#fbfbf7;--card:#fff;--ink:#1b1b22;--mut:#666672;--grid:#d62828;--blue:#1d3fc4;--bad:#d62828;--hp:#2f9e5a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1b2420;--card:#232d28;--ink:#eef2ee;--mut:#a3b0a8;--grid:#ff7a7a;--blue:#9db8ff;--bad:#ff7a7a;--hp:#5fd08a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font:700 2.2rem/1 Caveat,"Comic Sans MS",cursive;color:var(--blue);margin:4px 0 12px}
+.arena{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.fighter{border:2px solid var(--grid);background:var(--card);padding:10px 12px}
+.fighter .em{font-size:2rem}.fighter .n{font-weight:600}
+.bar{height:10px;background:color-mix(in srgb,var(--ink) 14%,transparent);margin-top:6px}
+.bar i{display:block;height:100%;background:var(--hp);transition:width .4s}
+.pq{display:flex;gap:10px;margin:10px 0}
+.tile{flex:1;border:2px solid var(--grid);background:var(--card);padding:6px 10px;display:flex;align-items:center;justify-content:space-between}
+.tile b{font:700 2.4rem/1 Caveat,"Comic Sans MS",cursive}
+.tile.v b,td.v{color:var(--blue)}.tile.f b,td.f{color:var(--bad)}
+button{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--blue);padding:12px 8px;cursor:pointer;min-height:52px}
+button:hover:not(:disabled){background:color-mix(in srgb,var(--blue) 12%,var(--card))}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--grid);outline-offset:2px}
+.spells,.menu{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.menu{grid-template-columns:1fr}
+.spell{font-size:1.2rem;font-weight:600}.spell small{display:block;font-weight:400;color:var(--mut);font-size:.8rem}
+.ghost{border-color:var(--mut);color:var(--mut);min-height:40px;margin-top:10px;font-size:.9rem}
+input{font:inherit;padding:12px;border:2px solid var(--blue);background:var(--card);color:var(--ink);text-transform:uppercase;width:100%}
+.log{margin-top:14px;border-top:2px solid var(--grid);padding-top:8px;color:var(--mut);font-size:.95rem}
+.log p{margin:3px 0}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;margin-top:10px;width:100%}
+th,td{border:2px solid var(--grid);padding:4px 8px;text-align:center}
+td{font:700 1.3rem Caveat,"Comic Sans MS",cursive}
+.center{text-align:center;padding:24px 0}.center h2{font:700 2.4rem Caveat,"Comic Sans MS",cursive;margin:0 0 8px}
+.code{font:700 3rem Caveat,monospace;letter-spacing:.2em;color:var(--blue)}
+.msg{color:var(--bad);min-height:1.4em}
+</style>
+</head>
+<body>
+<main><h1>Duelo lógico</h1><div id="app"></div></main>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const POOL=[
+{t:"p ∧ q",f:(p,q)=>p&&q,d:35},{t:"p ∨ q",f:(p,q)=>p||q,d:15},
+{t:"¬(p ∧ q)",f:(p,q)=>!(p&&q),d:20},{t:"p → q",f:(p,q)=>!p||q,d:20},
+{t:"p ↔ q",f:(p,q)=>p===q,d:25},{t:"p ⊻ q",f:(p,q)=>p!==q,d:25},
+{t:"¬p ∧ q",f:(p,q)=>!p&&q,d:30},{t:"p ∧ ¬q",f:(p,q)=>p&&!q,d:30},
+{t:"¬(p ∨ q)",f:(p,q)=>!(p||q),d:35},{t:"¬p ∨ ¬q",f:(p,q)=>!p||!q,d:20}];
+const $=document.getElementById("app"),vf=b=>b?"V":"F";
+let G,mode="menu",conn,peer,remote=null,L={turn:0,cover:true},errMsg="",roomCode="";
+
+/* ---------- Game engine (runs on the host or on the single device) ---------- */
+function mk(){G={hp:[100,100],choices:[null,null],hinted:[false,false],log:["¡Comienza el duelo!"],over:null,round:1};round();}
+function round(){
+  G.p=Math.random()<.5;G.q=Math.random()<.5;G.choices=[null,null];G.hinted=[false,false];
+  G.spells=[0,1].map(()=>{
+    const a=POOL.map((_,i)=>i).sort(()=>Math.random()-.5).slice(0,4);
+    if(!a.some(i=>POOL[i].f(G.p,G.q)))a[0]=POOL.findIndex((s,i)=>!a.includes(i)&&s.f(G.p,G.q));
+    return a;});
+}
+function pick(pl,i){
+  if(G.over||G.choices[pl]!==null)return;
+  G.choices[pl]=i;
+  if(G.choices[0]!==null&&G.choices[1]!==null)resolve();
+}
+function resolve(){
+  const dmg=[0,0],lines=[`Ronda ${G.round} (p=${vf(G.p)}, q=${vf(G.q)})`];
+  for(let i=0;i<2;i++){
+    const sp=POOL[G.spells[i][G.choices[i]]],r=sp.f(G.p,G.q);
+    if(r){dmg[1-i]+=sp.d;lines.push(`Jugador ${i+1}: ${sp.t} es V y quita ${sp.d} PS al rival.`);}
+    else{dmg[i]+=10;lines.push(`Jugador ${i+1}: ${sp.t} es F y rebota: −10 PS.`);}
+  }
+  G.hp=G.hp.map((h,i)=>Math.max(0,h-dmg[i]));G.log=lines;
+  if(G.hp[0]<=0||G.hp[1]<=0){G.over=G.hp[0]===G.hp[1]?-1:G.hp[0]>0?0:1;return;}
+  G.round++;round();
+}
+function hint(pl){if(G.over||G.hinted[pl])return;G.hinted[pl]=true;G.hp[pl]=Math.max(1,G.hp[pl]-5);}
+function view(pl){return{pl,hp:G.hp,p:G.p,q:G.q,sp:G.spells[pl],mine:G.choices[pl],opp:G.choices[1-pl]!==null,hint:G.hinted[pl],log:G.log,over:G.over,round:G.round};}
+
+/* ---------- Network (host is the referee) ---------- */
+const send=()=>{if(conn&&conn.open)conn.send(view(1));};
+function onGuest(d){
+  if(d.t==="pick")pick(1,d.i);else if(d.t==="hint")hint(1);else if(d.t==="again")mk();
+  send();render();
+}
+function fail(m){errMsg=m;mode="menu";render();}
+function needPeer(){if(typeof Peer==="undefined"){fail("No se pudo cargar PeerJS. Revisa tu conexión a internet.");return false;}return true;}
+function host(){
+  if(!needPeer())return;
+  roomCode=Math.random().toString(36).slice(2,7).toUpperCase();mode="wait";errMsg="";render();
+  peer=new Peer("dlogico-"+roomCode);
+  peer.on("error",e=>fail("Error de conexión: "+e.type));
+  peer.on("connection",c=>{conn=c;c.on("open",()=>{mode="host";mk();send();render();});
+    c.on("data",onGuest);c.on("close",()=>fail("El rival se desconectó."));});
+}
+function join(){
+  if(!needPeer())return;
+  const code=document.getElementById("code").value.trim().toUpperCase();
+  if(!code){errMsg="Escribe el código de la sala.";render();return;}
+  mode="joining";errMsg="";render();
+  peer=new Peer();
+  peer.on("error",e=>fail(e.type==="peer-unavailable"?"No existe esa sala.":"Error de conexión: "+e.type));
+  peer.on("open",()=>{conn=peer.connect("dlogico-"+code,{reliable:true});
+    conn.on("open",()=>{mode="guest";render();});
+    conn.on("data",d=>{remote=d;render();});
+    conn.on("close",()=>fail("El anfitrión se desconectó."));});
+}
+function local(){mode="local";mk();L={turn:0,cover:true};render();}
+
+/* ---------- Actions ---------- */
+function act(kind,i){
+  if(mode==="guest"){conn.send({t:kind,i});return;}
+  if(mode==="host"){if(kind==="pick")pick(0,i);else if(kind==="hint")hint(0);else mk();send();render();return;}
+  if(kind==="again"){mk();L={turn:0,cover:true};render();return;}
+  if(kind==="hint"){hint(L.turn);render();return;}
+  pick(L.turn,i);
+  if(!G.over){L.turn=1-L.turn;L.cover=true;}
+  render();
+}
+
+/* ---------- Rendering ---------- */
+const bar=(h)=>`<div class="bar"><i style="width:${h}%"></i></div>`;
+function table(v){
+  const rows=[[1,1],[1,0],[0,1],[0,0]].map(([p,q])=>`<tr><td class="${p?'v':'f'}">${vf(p)}</td><td class="${q?'v':'f'}">${vf(q)}</td>`+
+    v.sp.map(i=>{const r=POOL[i].f(!!p,!!q);return `<td class="${r?'v':'f'}">${vf(r)}</td>`}).join("")+"</tr>").join("");
+  return `<div class="wrap"><table><tr><th>p</th><th>q</th>${v.sp.map(i=>`<th>${POOL[i].t}</th>`).join("")}</tr>${rows}</table></div>`;
+}
+function menu(){
+  $.innerHTML=`<p>Elige formulas verdaderas para atacar. Un hechizo falso rebota contra ti.</p>
+  <div class="menu"><button id="m1">Jugar en el mismo dispositivo</button>
+  <button id="m2">Crear sala en línea</button>
+  <div><input id="code" placeholder="Código de sala" maxlength="5" aria-label="Código de sala"></div>
+  <button id="m3">Unirme a una sala</button></div><p class="msg">${errMsg}</p>`;
+  m1.onclick=local;m2.onclick=host;m3.onclick=join;
+}
+function render(){
+  if(mode==="menu")return menu();
+  if(mode==="wait"){$.innerHTML=`<div class="center"><p>Comparte este código con tu rival:</p><div class="code">${roomCode}</div><p>Esperando que se una…</p></div>`;return;}
+  if(mode==="joining"||(mode==="guest"&&!remote)){$.innerHTML=`<div class="center"><p>Conectando…</p></div>`;return;}
+  const online=mode!=="local";
+  let v;
+  if(mode==="local"){
+    if(L.cover&&!G.over){
+      $.innerHTML=`<div class="center"><h2>Turno del Jugador ${L.turn+1}</h2><p>Pasa el dispositivo. El otro jugador no debe mirar.</p><button id="go">Mostrar mi pantalla</button></div><div class="log">${G.log.map(m=>`<p>${m}</p>`).join("")}</div>`;
+      go.onclick=()=>{L.cover=false;render();};return;}
+    v=view(G.over?0:L.turn);
+  }else v=mode==="host"?view(0):remote;
+  const me=v.pl,you=online?"Tú":`Jugador ${me+1}`,rival=online?"Rival":`Jugador ${2-me}`;
+  let h=`<div class="arena">
+   <div class="fighter"><span class="em">🧑‍🎓</span><div class="n">${you} · ${v.hp[me]} PS</div>${bar(v.hp[me])}</div>
+   <div class="fighter"><span class="em">🧙</span><div class="n">${rival} · ${v.hp[1-me]} PS</div>${bar(v.hp[1-me])}</div></div>`;
+  if(v.over!==null){
+    const t=v.over===-1?"Empate":online?(v.over===me?"¡Ganaste!":"Perdiste"):`¡Gana el Jugador ${v.over+1}!`;
+    h+=`<div class="center"><h2>${t}</h2><button id="again">Jugar de nuevo</button></div>`;
+  }else{
+    h+=`<div class="pq"><div class="tile ${v.p?'v':'f'}"><span>p</span><b>${vf(v.p)}</b></div><div class="tile ${v.q?'v':'f'}"><span>q</span><b>${vf(v.q)}</b></div></div>`;
+    if(v.mine===null){
+      h+=`<p>Ronda ${v.round}. Elige un hechizo que sea <b>verdadero</b> con estos valores.</p>
+      <div class="spells">${v.sp.map((i,k)=>`<button class="spell" data-i="${k}">${POOL[i].t}<small>daño ${POOL[i].d}</small></button>`).join("")}</div>
+      ${v.hint?table(v):`<button class="ghost" id="hi">Ver tabla de verdad (−5 PS)</button>`}`;
+    }else h+=`<p>Elegiste tu hechizo. Esperando al rival…</p>`;
+  }
+  h+=`<div class="log">${v.log.map(m=>`<p>${m}</p>`).join("")}</div>`;
+  $.innerHTML=h;
+  $.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>act("pick",+b.dataset.i));
+  const hi=document.getElementById("hi");if(hi)hi.onclick=()=>act("hint");
+  const ag=document.getElementById("again");if(ag)ag.onclick=()=>act("again");
+}
+render();
+</script>
+</body>
+</html>
